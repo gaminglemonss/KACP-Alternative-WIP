@@ -4,17 +4,20 @@ import { useAuth } from '../lib/AuthContext'
 import { useNavigate } from 'react-router-dom'
 
 const FlagForm = ({ target, targetType, setFlagFormIsOpen }) => {
-    const reasons = {
+    const reasonDescriptions = {
         "AI-Generated" : "The user created all or a majority of the program with artificial intelligence",
-        "Plagarism" : "The user copied all or a majority of the program from another user without proper credits",
+        "Plagiarism" : "The user copied all or a majority of the program from another user without proper credits",
         "Offensive" : `The ${targetType} targets and insults a specific group due to race, gender, sexual orientation, religion, etc.`,
         "Off-Topic" : `The ${targetType} instigates unnecessary conflicts, or is too personal or unhelpful to be considered appropriate`,
         "Invasive" : `The ${targetType} attempts to intefere with user information (e.g. delete projects, edit usernames, etc.)`,
         "Pleading" : "The user requests other users to vote up the program or has agreements with other users to exchange votes",
         "Other" : ""
     };
+    let reasons = (Object.keys(reasonDescriptions).slice(targetType === 'post' ? 2 : 0))
+    reasons = (Object.fromEntries(reasons.map(reason => [reason, reasonDescriptions[reason]])));
+    // console.log(reasons)
 
-    const [reason, setReason] = useState("AI-Generated");
+    const [reason, setReason] = useState(Object.keys(reasons)[0]);
     const [description, setDescription] = useState(reasons[reason]);
     const [notes, setNotes] = useState("");
     const [customReason, setCustomReason] = useState(null);
@@ -38,6 +41,7 @@ const FlagForm = ({ target, targetType, setFlagFormIsOpen }) => {
                     reason: reason !== 'Other' ? reason : customReason, notes },
             });
             setFlagFormIsOpen(false);
+            console.log('Submitted report successfully. Thank you!');
         } catch (err) {
             console.error(err);
             setError(err.message);
@@ -59,7 +63,8 @@ const FlagForm = ({ target, targetType, setFlagFormIsOpen }) => {
                         <line x1="6" y1="6" x2="18" y2="18"></line>
                     </svg>
                 </div>
-                <h2>Flag {target.title ?? target.username ?? "UNKNOWN TARGET"}</h2>
+                
+                <h2>Flag {target.title ?? target.username ?? (targetType === 'post' ? `post by ${target?.profiles?.username}` : "UNKNOWN TARGET")}</h2>
                 <p>
                     If this {targetType} broke the guidelines, 
                     please report down below

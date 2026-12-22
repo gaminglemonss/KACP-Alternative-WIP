@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import CommentThread from '../components/CommentThread';
+import Comment from '../components/Comment';
 import CodeEditor from '../components/CodeEditor/main';
 import { signIn, useAuth } from '../lib/AuthContext';
 import { supabase } from '../lib/supabase';
@@ -85,6 +87,8 @@ function isProjectRecord(value) {
 
 export default function Project() {
   const { id } = useParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const selected_comment = searchParams.get('selected_comment')
   const navigate = useNavigate();
   const { session, loading: authLoading } = useAuth();
   const [project, setProject] = useState(null);
@@ -155,7 +159,7 @@ export default function Project() {
   const moderatorError = currentUserId && moderatorCheck.userId === currentUserId ? moderatorCheck.error : '';
   const isProjectOwner = Boolean(currentUserId && project?.author_id === currentUserId);
   const canPinComments = isProjectOwner;
-
+console.log(selected_comment)
   const profile = useProfileStatus(session?.user?.id);
 
   useEffect(() => {

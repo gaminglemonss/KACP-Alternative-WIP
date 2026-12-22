@@ -4,6 +4,7 @@
     - search up comments
     - suspend [DONE] / ban
     - hide comments
+    - add revise functionality for comment moderation
 **/
 // a "target" refers to the program, user, or post being resolved
 
@@ -14,6 +15,50 @@ import ProfileAvatar from '../components/ProfileAvatar'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import { contentId, contentPages, contentRequest } from '../lib/content-api'
+
+
+    const fetchTarget = async (targetType, targetId) => {
+        try {
+            let data = [];
+            let fetchError = "";
+            switch (targetType) {
+                case 'program':
+                    const { data: programData, error: fetchProgramError } = await supabase.from('projects')
+                        .select('*')
+                        .eq('id', targetId);
+
+                    if (fetchProgramError) {
+                        console.error(fetchProgramError)
+                        return [];
+                    }
+                    data = programData;
+                    break;
+                case 'user':
+                    const { data: userData, error: fetchUserError } = await supabase.from('profiles')
+                        .select('*')
+                        .eq('id', targetId);
+                    if (fetchUserError) {
+                        console.error(fetchUserError)
+                        return [];
+                    }
+                    data = userData;
+                    break;
+                case 'post':
+                    const { data: postData, error: fetchPostError } = await supabase.from('project_comments')
+                        .select('*')
+                        .eq('id', targetId);
+                    if (fetchPostError) {
+                        console.error(fetchPostError)
+                        return [];
+                    }
+                    data = postData;
+                    break;
+            }
+            return data;
+        } catch (err) {
+            console.error(err)
+    }
+};
 
 const VerificationPopup = ({ actionName, action, setVerifyOpen }) => {
     return (
@@ -56,6 +101,12 @@ const ResolveForm = ({ report, target, setResolveFormOpen }) => {
 
         if (hideError) throw hideError;
         await resolveReport('hidden');
+        if (hideError) {
+            console.error('[MODERATION]', hideError);
+            return;
+        }
+        console.log("[MODERATION] Hid program successfully!");
+        setResolveFormOpen(false);
     };
     const punishUser = async (id, newStanding) => {
         const { error } = await supabase.rpc('set_user_standing', {
@@ -68,15 +119,47 @@ const ResolveForm = ({ report, target, setResolveFormOpen }) => {
     const perform = async (action) => {
         try { setActionError(''); await action(); }
         catch (error) { setActionError(error.message ?? String(error)); }
+        if (error) {
+            console.error('[MODERATION]', error);
+            return;
+        }
+        console.log('[MODERATION] Punished user successfully (', newStanding, ')')
+        setResolvedFormOpen(false);
+    };
+    const deletePost = async (id) => {
+        const { error } = await supabase.from('project_comments')
+            .delete()
+            .eq('id', id);
+        if (error){
+            console.error('[MODERATION]', error);
+            return;
+        }
+        console.log("[MODERATION] Deleted post successfully");
+        setResolvedFormOpen(false);
+    };
+    const dismissReport = async (id) => {
+        const { error: dismissError } = await suapbase.from('reports')
+            .update({ status: 'resolved:dismissed' })
+            .eq('id', id);
+        if (dismissError) {
+            console.error('[MODERATION]', dismissError);
+            return;
+        }
+        console.log('[MODERATION] Dismissed report');
+        setResolvedFormOpen(false);
     };
 
     const baseURL = `${import.meta.env.BASE_URL}app/#/`;
     const linkToTarget = report.target_type === 'program' ?
         <a href={`${baseURL}project/${report.target_id}`} target='_blank'> {target.title ?? "Unknown Program"}</a> :
         (report.target_type === 'user' ?
-            <a href={`${baseURL}profile/${import.meta.env.BASE_URL}`} target='_blank'> {target.username ?? "Unknown user"}</a> :
-            <a></a> // Set up for jumping to comments later
+            <a href={`${baseURL}profile/${target.id}`} target='_blank'> {target.username ?? "Unknown user"}</a> :
+            <a href={`${baseURL}project/${target.project_id}?selected_comment=${target.id}`} target='_blank'>here</a>
         );
+    if (report.target_type === 'post'){
+        console.log(fetchTarget('user', target.author_id))
+    }
+
     return (
         <section className='resolve-form-cover'>
             <div className='resolve-form'>
@@ -88,8 +171,10 @@ const ResolveForm = ({ report, target, setResolveFormOpen }) => {
                     </svg>
                 </div>
                 <h2>Resolve report on {report.target_type}
-                    {' '}<a target='_blank' href={linkToTarget}>{target.title ?? target.username ?? ''}</a>
+                    {' '}{linkToTarget}
                     <span style={{ color: "var(--dark-subtle)", fontSize: "0.7rem" }}><br></br>Report ID: {report.id}</span>
+                    <br />
+                    {report.target_type === 'post' && <p style={{ color: "var(--dark-subtle)", fontSize: "0.85rem", marginBottom: '-24px' }}>Message: {target.body}</p>}
                 </h2>
                 <h4>{report.profiles?.username ?? 'Member'} reported for <span style={{ color: "var(--primary)" }}>{report.reason}</span></h4>
                 <i style={{ color: "var(--dark-subtle)", marginBottom: "1rem" }}>{report.notes || "They did not provide any additional reasoning"}</i>
@@ -122,6 +207,11 @@ const ResolveForm = ({ report, target, setResolveFormOpen }) => {
                             </button>
                         </>
                     )}
+                    {report.target_type === "post" &&
+                        <button onClick={() => deletePost(target.id)}>
+                            Delete Post
+                        </button>
+                    }
                 </div>
                 {verifyOpen && <VerificationPopup actionName='dismiss' action={() => void perform(() => resolveReport('dismissed'))} setVerifyOpen={setVerifyOpen} />}
                 {actionError && <p role='alert'>{actionError}</p>}
@@ -204,48 +294,6 @@ const ModCenter = () => {
         return () => { active = false; };
     }, [curPage, category, session]);
 
-    const fetchTarget = async (targetType, targetId) => {
-        try {
-            let data = [];
-            let fetchError = "";
-            switch (targetType) {
-                case 'program':
-                    const { data: programData, error: fetchProgramError } = await supabase.from('projects')
-                        .select('*')
-                        .eq('id', targetId);
-
-                    if (fetchProgramError) {
-                        console.error(fetchProgramError)
-                        return [];
-                    }
-                    data = programData;
-                    break;
-                case 'user':
-                    const { data: userData, error: fetchUserError } = await supabase.from('profiles')
-                        .select('*')
-                        .eq('id', targetId);
-                    if (fetchUserError) {
-                        console.error(fetchUserError)
-                        return [];
-                    }
-                    data = userData;
-                    break;
-                case 'post':
-                    const { data: postData, error: fetchPostError } = await supabase.from('project_comments')
-                        .select('*')
-                        .eq('id', targetId);
-                    if (fetchPostError) {
-                        console.error(fetchPostError)
-                        return [];
-                    }
-                    data = postData;
-                    break;
-            }
-            return data;
-        } catch (err) {
-            console.error(err)
-        }
-    };
 
     const LoadingScreen = <div style={{ display: "flex", justifyContent: "center", alignItems: "center", height: "30vh" }}>
         <h1 style={{ color: "var(--subtle)" }}>Loading...</h1>

@@ -3,9 +3,11 @@ import MentionText from './MentionText';
 import MentionTextarea from './MentionTextarea';
 import RoleBadges from './RoleBadges';
 import { Link } from 'react-router-dom';
-import { useState } from 'react';
 import { supabase } from "../lib/supabase";
 import { contentId, contentRequest } from '../lib/content-api';
+import { useState } from 'react'
+import OutlinedFlagIcon from '@mui/icons-material/OutlinedFlag';
+import FlagForm from '../components/FlagForm'
 
 function formatTimeAgo(value) {
   const timestamp = new Date(value).getTime();
@@ -137,6 +139,7 @@ export default function Comment({
     loadData();
   }
 
+  const [flagFormOpen, setFlagFormOpen] = useState(true);
   return (
     <div className="comment">
       <div className="comment-author-info-wrapper">
@@ -277,6 +280,7 @@ export default function Comment({
                 {/* downvote */}
                 <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m3.5 5 8.5 15L20.5 5h-17Z" /></svg>
               </button>
+              <OutlinedFlagIcon onClick={() => setFlagFormOpen(true)} style={{ cursor: "pointer" }} />
             </div>
           )}
         </header>
@@ -343,6 +347,7 @@ export default function Comment({
           </div>
         }
       </div>
+      {flagFormOpen && <FlagForm target={{ ...comment }} targetType='post' setFlagFormIsOpen={setFlagFormOpen} />}
     </div>
   );
 }
