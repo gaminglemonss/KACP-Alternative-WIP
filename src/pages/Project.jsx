@@ -159,7 +159,6 @@ export default function Project() {
   const moderatorError = currentUserId && moderatorCheck.userId === currentUserId ? moderatorCheck.error : '';
   const isProjectOwner = Boolean(currentUserId && project?.author_id === currentUserId);
   const canPinComments = isProjectOwner;
-console.log(selected_comment)
   const profile = useProfileStatus(session?.user?.id);
 
   useEffect(() => {
@@ -817,7 +816,7 @@ console.log(selected_comment)
   const containsPinnedComment = comment => (
     comment.is_pinned || comment.replies.some(containsPinnedComment)
   );
-  const sortedThreads = [...threads].sort((left, right) => {
+  const sortedThreads = [...threads].toSorted((left, right) => {
     const leftPinned = containsPinnedComment(left);
     const rightPinned = containsPinnedComment(right);
     if (leftPinned !== rightPinned) return leftPinned ? -1 : 1;
@@ -835,7 +834,7 @@ console.log(selected_comment)
       return trendScore(right) - trendScore(left) || rightTime - leftTime;
     }
     return rightTime - leftTime;
-  });
+  }).sort((a, b) => a.id === selected_comment ? -1 : b.id === selected_comment ? 1 : 0);
 
   if (loading) {
     return <main className="project-page"><p className="state-message">Loading project…</p></main>;
