@@ -1,13 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import CodeMirror from '@uiw/react-codemirror';
 import SandboxPreview from '../SandboxPreview';
+import ConsolePanel from './ConsolePanel';
 import { css as cssLang } from '@codemirror/lang-css';
 import { html as htmlLang } from '@codemirror/lang-html';
 import { javascript } from '@codemirror/lang-javascript';
 import {glsl as glslLang} from 'codemirror-lang-glsl';
 import FullscreenButton from './Buttons/FullscreenButton';
-import { getFileExtension, getFileKindLabel } from '../../lib/projectFiles';
+import { getFileExtension } from '../../lib/projectFiles';
 import useEditorTheme from '../../lib/useEditorTheme';
+import { editorValueTools } from '../../lib/editorValueToolsExtension';
 
 // Picks the CodeMirror language support for a file. Unknown types (txt, md, csv, ...)
 // fall back to plain text instead of being mis-highlighted.
@@ -69,6 +71,9 @@ export default function Workspace({ type, data }) {
   } = data;
 
   const editorTheme = useEditorTheme();
+  const consoleRef = useRef(null);
+  const codeRef = useRef(null);
+  const handleConsole = useCallback((entries, reset) => consoleRef.current?.push(entries, reset), []);
   const isJsMode = type === 'js';
   const hiddenFileNames = new Set((data.hiddenFileNames ?? []).map(name => name.toLowerCase()));
   const lockedFileNames = new Set((data.lockedFileNames ?? []).map(name => name.toLowerCase()));
@@ -209,9 +214,21 @@ export default function Workspace({ type, data }) {
   // Memoised so CodeMirror isn't reconfigured with a fresh array on every keystroke.
   const activeName = activeFile?.name;
   const editorExtensions = useMemo(
-    () => getExtensionsForFile(activeName, isJsMode),
+    () => [...getExtensionsForFile(activeName, isJsMode), editorValueTools],
     [activeName, isJsMode],
   );
+
+  const hasConsole = type !== 'shader';
+  const lintSource = isJsMode || /\.(js|mjs|cjs)$/i.test(activeName ?? '') ? editorValue ?? '' : null;
+
+  function jumpToProblem(line, column) {
+    const view = codeRef.current?.view;
+    if (!view) return;
+    const target = view.state.doc.line(Math.min(Math.max(line, 1), view.state.doc.lines));
+    const position = Math.min(target.from + Math.max(column - 1, 0), target.to);
+    view.dispatch({ selection: { anchor: position }, scrollIntoView: true });
+    view.focus();
+  }
 
   function closeFileForms() {
     setAddingFile(false);
@@ -263,6 +280,7 @@ export default function Workspace({ type, data }) {
   }
 
   return (
+    <>
     <section
       className={workspaceClassName}
       aria-label="Program"
@@ -308,15 +326,13 @@ export default function Workspace({ type, data }) {
         {!isJsMode && (
           <div className="file-tabs-wrapper">
             <div className="file-tabs-bar" role="tablist" aria-label={type === 'shader' ? 'Shader passes' : 'Project files'}>
-              {visibleFiles.map(file => {
+              {visibleFiles.map((file, tabIndex) => {
                 const isActive = file.name === activeFile?.name;
                 const isEntry = file.name.toLowerCase() === entryFile.toLowerCase();
                 const isLocked = lockedFileNames.has(file.name.toLowerCase());
                 const isShaderBuffer = type === 'shader'
                   && file.name.toLowerCase().endsWith('.glsl')
                   && file.name.toLowerCase() !== 'image.glsl';
-                const kind = getFileKindLabel(file.name);
-                const extClass = `file-kind-${kind.toLowerCase()}`;
 
                 if (renamingFile === file.name) {
                   return (
@@ -395,7 +411,7 @@ export default function Workspace({ type, data }) {
                         if (!isEntry && !isLocked && editorReady) startRename(file.name);
                       }}
                     >
-                      <span className={`file-tab-dot ${extClass}`} aria-hidden="true" />
+                      <span className={`file-tab-dot file-tab-dot-color-${tabIndex % 8}`} aria-hidden="true" />
                       <span className="file-tab-name">{file.name}</span>
                     </button>
                     {!isEntry && !isLocked && editorReady && (
@@ -779,6 +795,7 @@ export default function Workspace({ type, data }) {
         )}
 
         <CodeMirror
+          ref={codeRef}
           key={editorKey}
           value={editorValue}
           height={`${canvasHeight}px`}
@@ -851,6 +868,8 @@ export default function Workspace({ type, data }) {
             viewerId={viewerId}
             {...liveCode}
             captureEnabled
+            onConsole={hasConsole ? handleConsole : undefined}
+            programCode={isJsMode ? editedSource : undefined}
             viewportWidth={canvasWidth}
             viewportHeight={canvasHeight}
             shaderBufferOptions={type === 'shader' ? shaderBufferOptions : undefined}
@@ -859,5 +878,7 @@ export default function Workspace({ type, data }) {
         </div>
       </section>
     </section>
+    {hasConsole && <ConsolePanel ref={consoleRef} lintSource={lintSource} onJump={jumpToProblem} onCommand={code => previewRef.current?.runCommand(code)} />}
+    </>
   );
 }

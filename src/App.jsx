@@ -1,4 +1,4 @@
-import { HashRouter, createHashRouter, RouterProvider, Routes, Route, Link, useLocation, useNavigate } from 'react-router-dom';
+import { HashRouter, createHashRouter, RouterProvider, Routes, Route, Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { AuthProvider, useAuth, signIn, signOut } from './lib/AuthContext';
 import { useEffect, useRef, useState } from 'react';
 import { supabase } from './lib/supabase';
@@ -9,14 +9,18 @@ import Editor from './pages/Editor';
 import EditorJS from './pages/EditorJS';
 import AuthPage from './pages/AuthPage';
 import EditorShader from './pages/EditorShader';
+import NewProgramGate from './components/NewProgramGate';
 import Subscriptions from './pages/Subscriptions';
 import Project from './pages/Project';
 import Profile from './pages/profile/main';
 import EditProfile from './pages/EditProfile';
 import Notifications from './pages/Notifications';
+import NotFound from './pages/NotFound';
 import ModCenter from './pages/ModCenter'
+import Documentation from './pages/Documentation';
 import DarkModeBtn from './components/DarkModeButton';
 import HamburgerMenu from './components/HamburgerMenu';
+import logo from './assets/logo.png';
 
 export function useProfileStatus(userId) {
     const [profileStatus, setProfileStatus] = useState(null);
@@ -91,6 +95,9 @@ function Nav() {
     let active = true;
     if (!userId) return () => { active = false; };
 
+    // set opening menu to false each time we switch pages
+    setMobileMenuOpen(false);
+
     supabase.rpc('is_project_moderator')
       .then(({ data, error: queryError }) => {
         if (!active) return;
@@ -143,25 +150,38 @@ function Nav() {
   useEffect(() => {
     function closeAccountMenu(event) {
       const menu = accountMenuRef.current;
-      if (menu?.open && !menu.contains(event.target)) {
+      if (!menu?.open) return;
+
+      if (event.type === 'keydown' && event.key === 'Escape') {
+        menu.open = false;
+        menu.querySelector('summary')?.focus();
+      } else if (event.type === 'pointerdown' && !menu.contains(event.target)) {
         menu.open = false;
       }
     }
 
     document.addEventListener('pointerdown', closeAccountMenu);
-    return () => document.removeEventListener('pointerdown', closeAccountMenu);
+    document.addEventListener('keydown', closeAccountMenu);
+    return () => {
+      document.removeEventListener('pointerdown', closeAccountMenu);
+      document.removeEventListener('keydown', closeAccountMenu);
+    };
   }, []);
 
   return (
     <>
       <header className="site-header">
-        <Link className="brand" to="/">CloverCode</Link>
+        <Link className="brand" to="/">
+          <img className="brand-logo" src={logo} alt="" width="32" height="32" />
+          CloverCode
+        </Link>
         <nav id="primary-nav"
           className={`site-nav${mobileMenuOpen ? ' is-open' : ''}`}
           aria-label="Main navigation">
           
-          {isModerator && <Link to='/mod-center'>Mod Center</Link>}
-          <Link to="/">Browse</Link>
+          {isModerator && <NavLink to='/mod-center'>Mod Center</NavLink>}
+          <NavLink to="/docs">Documentation</NavLink>
+          <NavLink to="/" end>Browse Projects</NavLink>
           {session && (
             <button
               className="nav-create"
@@ -170,22 +190,22 @@ function Nav() {
               aria-expanded={newMenuOpen}
               onClick={() => setNewMenuOpen(true)}
             >
-              New
+              New Program
             </button>
           )}
 
           {session && <details className="nav-account" ref={accountMenuRef}>
                 <summary
-                  aria-label="Open account menu"
+                  aria-label="Account menu"
                   title={profileStatus?.error || undefined}
                 >
                   <ProfileAvatar
                     avatarUrl={profileStatus?.avatarUrl}
                     size="small"
                   />
-                  <span>{communityUsername}</span>
+                  <span className="nav-account-name">{communityUsername}</span>
                   {userId && unreadCount > 0 && <span className="nav-unread-dot" aria-hidden="true" />}
-                  <svg aria-hidden="true" viewBox="0 0 16 16"><path d="m3 6 5 5 5-5" /></svg>
+                  <svg className="nav-account-chevron" aria-hidden="true" viewBox="0 0 16 16"><path d="m3 6 5 5 5-5" /></svg>
                 </summary>
                 <div className="nav-account-menu">
                   <Link
@@ -197,26 +217,57 @@ function Nav() {
                     state={{ backgroundLocation: notificationBackground }}
                     onClick={event => { event.currentTarget.closest('details').open = false; }}
                   >
-                    <span>
-                      Notifications
-                      {notificationError && <span className="notification-count" title={notificationError}>!</span>}
+                    <svg className="nav-account-menu-icon" aria-hidden="true" viewBox="0 0 20 20">
+                      <path d="M15.5 8a5.5 5.5 0 0 0-11 0c0 6-2 6-2 7.5h15C17.5 14 15.5 14 15.5 8ZM8 18h4" />
+                    </svg>
+                    <span className="nav-account-link-copy">
+                      <strong>Notifications</strong>
+                      <small>{notificationError
+                        ? 'Unread count unavailable'
+                        : unreadCount
+                          ? `${unreadCount} unread notification${unreadCount === 1 ? '' : 's'}`
+                          : 'No new notifications'}</small>
                     </span>
+                    {notificationError && <span className="notification-count" title={notificationError}>!</span>}
                     {userId && unreadCount > 0 && <span className="notification-count">{unreadCount}</span>}
-                    <svg aria-hidden="true" viewBox="0 0 16 16"><path d="m5 3 5 5-5 5" /></svg>
+                    <svg className="nav-account-menu-chevron" aria-hidden="true" viewBox="0 0 16 16"><path d="m5 3 5 5-5 5" /></svg>
                   </Link>
                   <Link
+                    className="nav-account-menu-item"
                     to={`/profile/${session.user.id}`}
                     onClick={event => { event.currentTarget.closest('details').open = false; }}
                   >
-                    Profile
+                    <svg className="nav-account-menu-icon" aria-hidden="true" viewBox="0 0 20 20">
+                      <circle cx="10" cy="6.5" r="3.2" />
+                      <path d="M3.5 17a6.5 6.5 0 0 1 13 0" />
+                    </svg>
+                    <span>Profile</span>
                   </Link>
                   <Link
+                    className="nav-account-menu-item"
                     to="/profile/edit"
                     onClick={event => { event.currentTarget.closest('details').open = false; }}
                   >
-                    Settings
+                    <svg className="nav-account-menu-icon" aria-hidden="true" viewBox="0 0 20 20">
+                      <path d="M8.2 2.5h3.6l.5 2a6 6 0 0 1 1.3.8l1.9-.7 1.8 3.1-1.5 1.4a6 6 0 0 1 0 1.7l1.5 1.4-1.8 3.1-1.9-.7a6 6 0 0 1-1.3.8l-.5 2H8.2l-.5-2a6 6 0 0 1-1.3-.8l-1.9.7-1.8-3.1 1.5-1.4a6 6 0 0 1 0-1.7L2.7 7.7l1.8-3.1 1.9.7a6 6 0 0 1 1.3-.8l.5-2Z" />
+                      <circle cx="10" cy="10" r="2.1" />
+                    </svg>
+                    <span>Settings</span>
                   </Link>
-                  <button className="nav-auth" onClick={signOut}>Sign out</button>
+                  <div className="nav-account-menu-divider" />
+                  <button
+                    className="nav-account-menu-item nav-account-signout"
+                    type="button"
+                    onClick={event => {
+                      event.currentTarget.closest('details').open = false;
+                      signOut();
+                    }}
+                  >
+                    <svg className="nav-account-menu-icon" aria-hidden="true" viewBox="0 0 20 20">
+                      <path d="M8 3H4.5A1.5 1.5 0 0 0 3 4.5v11A1.5 1.5 0 0 0 4.5 17H8M11 6l4 4-4 4m4-4H7" />
+                    </svg>
+                    <span>Sign out</span>
+                  </button>
                 </div>
               </details>
           }
@@ -256,7 +307,7 @@ function Nav() {
                 </svg>
               </button>
             </div>
-            <p>Choose a language to start with.</p>
+            <p>Choose a program type.</p>
             <div className="new-project-options">
               <button
                 type="button"
@@ -275,8 +326,8 @@ function Nav() {
                   nav('/new/js');
                 }}
               >
-                <strong>JavaScript</strong>
-                <span>p5.js canvas</span>
+                <strong>p5.js</strong>
+                <span>JavaScript canvas</span>
               </button>
               <button
                 type="button"
@@ -285,8 +336,8 @@ function Nav() {
                   nav('/new/pjs');
                 }}
               >
-                <strong>Khan Processing</strong>
-                <span>KA-compatible Processing.js</span>
+                <strong>Clover Processing</strong>
+                <span>ProcessingJS canvas</span>
               </button>
               <button
                 type="button"
@@ -295,8 +346,8 @@ function Nav() {
                   nav('/new/shader');
                 }}
               >
-                <strong>Shadercode</strong>
-                <span>GLSL ES 3 multipass shader workspace</span>
+                <strong>GLSL / Shaders</strong>
+                <span>Multipass shader workspace</span>
               </button>
             </div>
           </section>
@@ -308,49 +359,46 @@ function Nav() {
 
 function Footer() {
   return (
-    <div>
-      <svg id="footer-svg" viewBox="0 0 500 25" preserveAspectRatio="none">
-        <polygon points="0,25 500,25 500,0" fill="black" />
-      </svg>
-
-      <footer className="site-footer">
-        <div id="footer-flexbox">
-          <p>
-            <strong>CloverCode</strong> — Open-source community coding platform (
-            <a
-              href="https://opensource.org/license/mit"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="footer-link"
-            >
-              MIT License
-            </a>).
-          </p>
-
-          <p>
-            <a
-              href="https://github.com/Arrow-programming/KACP-Alternative-WIP"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="footer-link"
-            >
-              GitHub
-            </a>
-          </p>
-
-          <p className="footer-disclaimer">
-            Independent community project. Not affiliated with or endorsed by Khan Academy.
-          </p>
-        </div>
-
-        <hr id="footer-hr" />
-      </footer>
-    </div>
+    <footer className="site-footer">
+      <div id="footer-flexbox">
+        <p className="footer-brand">
+          <strong>CloverCode</strong>
+          <span>Open-source community coding platform</span>
+        </p>
+        <nav className="footer-links" aria-label="Footer">
+          <a
+            href="https://opensource.org/license/mit"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="footer-link"
+          >
+            MIT License
+          </a>
+          <a
+            href="https://github.com/Arrow-programming/KACP-Alternative-WIP"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="footer-link"
+          >
+            GitHub
+          </a>
+        </nav>
+        <p className="footer-disclaimer">
+          Independent community project. Not affiliated with or endorsed by Khan Academy.
+        </p>
+      </div>
+    </footer>
   );
 }
 
 function AppContent() {
   const location = useLocation();
+  const { session, loading: authLoading, refreshSession } = useAuth();
+  const newProgram = editor => (
+    <NewProgramGate session={session} loading={authLoading} refreshSession={refreshSession} returnTo={location.pathname}>
+      {editor}
+    </NewProgramGate>
+  );
   const isNotificationsOpen = location.pathname === '/notifications';
   const backgroundLocation = location.state?.backgroundLocation ??
     (isNotificationsOpen
@@ -363,17 +411,21 @@ function AppContent() {
       <div className="page-content">
         <Routes location={backgroundLocation || location}>
           <Route path="/" element={<Home />} />
-          <Route path="/new/html" element={<Editor />} />
+          <Route path="/new/html" element={newProgram(<Editor />)} />
           <Route path="/login" element={<AuthPage />} />
           <Route path="/register" element={<AuthPage />} />
-          <Route path="/new/js" element={<EditorJS key="p5" />} />
-          <Route path="/new/pjs" element={<EditorJS key="pjs" renderer="pjs" />} />
-          <Route path="/new/shader" element={<EditorShader/>} />
+          <Route path="/new/js" element={newProgram(<EditorJS key="p5" />)} />
+          <Route path="/new/pjs" element={newProgram(<EditorJS key="pjs" renderer="pjs" />)} />
+          <Route path="/new/shader" element={newProgram(<EditorShader />)} />
           <Route path="/project/:id" element={<Project />} />
           <Route path="/profile/edit" element={<EditProfile />} />
           <Route path="/profile/:id" element={<Profile />} />
           <Route path="/subscriptions/:id" element={<Subscriptions />} />
           <Route path="/mod-center" element={<ModCenter />} />
+          <Route path="/docs" element={<Documentation />} />
+          <Route path="/docs/:sectionId" element={<Documentation />} />
+          <Route path="/docs/:sectionId/:entryId" element={<Documentation />} />
+          <Route path="*" element={<NotFound />} />
         </Routes>
       </div>
       {isNotificationsOpen && (

@@ -1,5 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { consoleBridgeScript } from '../lib/consoleBridge';
 
+const CONSOLE_LEVELS = ['log', 'info', 'warn', 'error', 'debug', 'input', 'result', 'repl-error'];
 const MAX_THUMBNAIL_LENGTH = 300_000;
 const MAX_PROGRAM_STORAGE_LENGTH = 32_000;
 const MAX_PROGRAM_STORAGE_ENTRIES = 64;
@@ -22,6 +24,44 @@ function addToHead(source, content) {
   return `<!doctype html><html><head>${content}</head><body>${source}</body></html>`;
 }
 
+function requestThumbnail(target) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const requestId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const finish = (error, data) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timeout);
+      window.removeEventListener('message', onMessage);
+      if (error) reject(error);
+      else resolve(data);
+    };
+    const onMessage = event => {
+      if (event.source !== target) return;
+      if (!event.data || typeof event.data !== 'object') return;
+      const message = event.data;
+      if (message.requestId !== requestId) return;
+      if (message.type === 'kacl:thumbnail-error') {
+        finish(new Error(typeof message.message === 'string' ? message.message : 'Thumbnail capture failed.'));
+      } else if (message.type === 'kacl:thumbnail') {
+        if (typeof message.data !== 'string' ||
+          message.data.length > MAX_THUMBNAIL_LENGTH ||
+          !/^data:image\/(?:webp|png);base64,[A-Za-z0-9+/]+=*$/.test(message.data)) {
+          finish(new Error('The captured thumbnail is invalid or too large.'));
+        } else {
+          finish(undefined, message.data);
+        }
+      }
+    };
+    const timeout = window.setTimeout(() => {
+      finish(new Error('Thumbnail capture timed out. Please try saving again.'));
+    }, 15000);
+
+    window.addEventListener('message', onMessage);
+    target.postMessage({ type: 'kacl:capture-thumbnail', requestId }, '*');
+  });
+}
+
 const SandboxPreview = forwardRef(function SandboxPreview(
   {
     html,
@@ -37,6 +77,8 @@ const SandboxPreview = forwardRef(function SandboxPreview(
     viewerId,
     shaderBufferOptions,
     shaderPaused = false,
+    onConsole,
+    programCode,
   },
   ref,
 ) {
@@ -122,6 +164,9 @@ window.addEventListener('message', async event => {
     const context = thumbnail.getContext('2d');
     if (!context) throw new Error('Could not create a thumbnail image.');
 
+    context.fillStyle = '#fff';
+    context.fillRect(0, 0, thumbnail.width, thumbnail.height);
+
     const drawContained = source => {
       const scale = Math.min(thumbnail.width / source.width, thumbnail.height / source.height);
       const drawWidth = source.width * scale;
@@ -191,10 +236,44 @@ window.addEventListener('message', async event => {
 });
 </script>`;
 
+  // WebGL clears its canvas after each frame unless told to keep it, which gives blank snapshots
+  const keepWebglScript = `<script>
+(() => {
+  const getContext = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (type, options) {
+    return getContext.call(this, type, /webgl/.test(type) ? { ...options, preserveDrawingBuffer: true } : options);
+  };
+})();
+</script>`;
+  const hasConsole = Boolean(onConsole);
+  const baseScripts = captureEnabled ? `${storageScript}${keepWebglScript}${captureScript}` : storageScript;
+  // First in <head>, so it also catches syntax errors in the program.
+  const headScripts = hasConsole ? `${consoleBridgeScript}${baseScripts}` : baseScripts;
+
   const isSingleFile = format === 'single';
-  const doc = isSingleFile ? addToHead(source, storageScript) : `<!doctype html><html><head>${storageScript}<style>${css}</style></head>
+  const doc = isSingleFile ? addToHead(source, headScripts) : `<!doctype html><html><head>${headScripts}<style>${css}</style></head>
 <body>${html}<script>${js}</script></body></html>`;
   const [previewDoc, setPreviewDoc] = useState(doc);
+
+  useEffect(() => {
+    if (!onConsole) return undefined;
+    const onMessage = event => {
+      if (event.source !== previewFrameRef.current?.contentWindow) return;
+      if (event.data?.type !== 'kacl:console' || !Array.isArray(event.data.entries)) return;
+      // The browser counts lines from the top of the page; convert to lines in the program.
+      const start = programCode ? previewDoc.indexOf(programCode.replace(/<\/script/gi, '<\\/script')) : -1;
+      const offset = start < 0 ? null : previewDoc.slice(0, start).split('\n').length - 1;
+      const length = programCode?.split('\n').length;
+      const programLine = line => (offset !== null && Number.isInteger(line) && line > offset && line - offset <= length
+        ? line - offset : undefined);
+      const entries = event.data.entries.slice(-200)
+        .filter(entry => CONSOLE_LEVELS.includes(entry?.level) && typeof entry.text === 'string')
+        .map(entry => ({ level: entry.level, text: entry.text.slice(0, 8000), line: programLine(entry.line) }));
+      onConsole(entries, event.data.reset === true);
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [onConsole, previewDoc, programCode]);
 
   useLayoutEffect(() => {
     if (!shaderPaused) setPreviewDoc(doc);
@@ -217,7 +296,12 @@ window.addEventListener('message', async event => {
   useImperativeHandle(ref, () => ({
     openInNewPage() {
       const base = `${window.location.origin}${import.meta.env.BASE_URL}`;
-      const documentWithBase = addToHead(previewDoc, `<base href="${base}">`);
+      const programDocument = addToHead(previewDoc.replace(consoleBridgeScript, ''), `<base href="${base}">`);
+      // A blob: page has this site's origin, so the program must stay in a sandboxed frame.
+      const srcdoc = programDocument.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+      const documentWithBase = `<!doctype html><meta charset="utf-8"><title>Preview</title>
+<style>html,body{margin:0;height:100%}iframe{display:block;width:100%;height:100%;border:0}</style>
+<iframe sandbox="allow-scripts" srcdoc="${srcdoc}"></iframe>`;
       let previewUrl;
 
       if (typeof Blob !== 'undefined' && typeof URL.createObjectURL === 'function') {
@@ -226,7 +310,9 @@ window.addEventListener('message', async event => {
         previewUrl = `data:text/html;charset=utf-8,${encodeURIComponent(documentWithBase)}`;
       }
 
-      const opened = window.open(previewUrl, '_blank', 'noopener,noreferrer');
+      // Passing "noopener" here makes window.open return null even when it works.
+      const opened = window.open(previewUrl, '_blank');
+      if (opened) opened.opener = null;
       if (!opened) {
         if (previewUrl.startsWith('blob:')) URL.revokeObjectURL(previewUrl);
         throw new Error('The browser blocked the preview page. Allow pop-ups and try again.');
@@ -235,6 +321,9 @@ window.addEventListener('message', async event => {
       if (previewUrl.startsWith('blob:')) {
         window.setTimeout(() => URL.revokeObjectURL(previewUrl), 60_000);
       }
+    },
+    runCommand(code) {
+      previewFrameRef.current?.contentWindow?.postMessage({ type: 'kacl:eval', code }, '*');
     },
     isMessageFromPreview(source) {
       return source === previewFrameRef.current?.contentWindow;
@@ -282,6 +371,13 @@ window.addEventListener('message', async event => {
     },
     async captureThumbnail() {
       if (!captureEnabled) throw new Error('Thumbnail capture is unavailable.');
+      // Snapshot what is on screen right now. This only works for canvas programs,
+      // so anything else falls through to a fresh copy that html2canvas can read.
+      try {
+        return await requestThumbnail(previewFrameRef.current?.contentWindow);
+      } catch {
+        // Fall through
+      }
       const { default: html2canvasSource } = await import('html2canvas/dist/html2canvas.min.js?raw');
       const safeHtml2canvasSource = html2canvasSource.replace(/<\/script/gi, '<\\/script');
       const base = `${window.location.origin}${import.meta.env.BASE_URL}`;
@@ -323,41 +419,7 @@ window.addEventListener('message', async event => {
         // Let draw loops, timers and images run before taking the snapshot
         await new Promise(resolve => window.setTimeout(resolve, CAPTURE_SETTLE_MS));
 
-        return await new Promise((resolve, reject) => {
-          let settled = false;
-          const requestId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-          const finish = (error, data) => {
-            if (settled) return;
-            settled = true;
-            window.clearTimeout(timeout);
-            window.removeEventListener('message', onMessage);
-            if (error) reject(error);
-            else resolve(data);
-          };
-          const onMessage = event => {
-            if (event.source !== target) return;
-            if (!event.data || typeof event.data !== 'object') return;
-            const message = event.data;
-            if (message.requestId !== requestId) return;
-            if (message.type === 'kacl:thumbnail-error') {
-              finish(new Error(typeof message.message === 'string' ? message.message : 'Thumbnail capture failed.'));
-            } else if (message.type === 'kacl:thumbnail') {
-              if (typeof message.data !== 'string' ||
-                message.data.length > MAX_THUMBNAIL_LENGTH ||
-                !/^data:image\/(?:webp|png);base64,[A-Za-z0-9+/]+=*$/.test(message.data)) {
-                finish(new Error('The captured thumbnail is invalid or too large.'));
-              } else {
-                finish(undefined, message.data);
-              }
-            }
-          };
-          const timeout = window.setTimeout(() => {
-            finish(new Error('Thumbnail capture timed out. Please try saving again.'));
-          }, 15000);
-
-          window.addEventListener('message', onMessage);
-          target.postMessage({ type: 'kacl:capture-thumbnail', requestId }, '*');
-        });
+        return await requestThumbnail(target);
       } finally {
         captureFrame.remove();
       }

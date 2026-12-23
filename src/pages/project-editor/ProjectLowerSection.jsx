@@ -3,8 +3,17 @@ import Comment from '../../components/Comment';
 import CommentThread from '../../components/CommentThread';
 import FlagButton from '../../components/FlagButton';
 import Guidelines from '../../components/Guidelines';
+import DocumentationSections from '../../components/DocumentationSections';
+import { getDocumentationSection } from '../../lib/documentationSections';
 import { supabase } from '../../lib/supabase';
 import SubscribeButton from '../profile/buttons/SubscribeButton';
+
+function getFocusedCommentId(){
+  const params = new URLSearchParams(location.href.split("?")[1] || "");
+  const cmt = params.get("comment");
+  
+  return cmt;
+}
 
 function getProfile(profiles) {
   return Array.isArray(profiles) ? profiles[0] : profiles;
@@ -29,9 +38,21 @@ const projectTabs = [
   { id: 'guidelines', label: 'Guidelines' },
 ];
 
+let focused = false;
+const onFocusedLoaded = (commentDOM, commentId, setHighlighted) => {
+  if(focused == commentId) return;
+  commentDOM.scrollIntoView({
+    behavior: "smooth",
+    block: "center",
+  });
+  setHighlighted(true);
+  focused = commentId;
+}
+
 // @copilot
 // theres no way i would be doin this manually -_-
 export default function ProjectLowerSection({
+  documentationSection,
   isNew,
   isPublished,
   identity: {
@@ -115,6 +136,8 @@ export default function ProjectLowerSection({
     setSubscribedAuthorId,
   }={},
 }) {
+  const focusId = getFocusedCommentId();
+
   return (
   <section className="project-lower-section">
     {isPublished && (
@@ -270,16 +293,16 @@ export default function ProjectLowerSection({
                     onEditCancel={cancelCommentEdit}
                     onTogglePin={toggleCommentPin}
                     userInfoCache={userInfoCache}
+                    focusId={focusId}
+                    onFocusedLoaded={onFocusedLoaded}
                   />
                 ))}
               </div>)}
         </div>
       </section>}
       {projectTab === 'documentation' && (
-        <section className="project-tab-message">
-          <h2>Documentation</h2>
-          <p>No documentation has been added for this program yet.</p>
-        </section>
+        <DocumentationSections key={documentationSection ?? getDocumentationSection(project)}
+          initialSection={documentationSection ?? getDocumentationSection(project)} />
       )}
       {projectTab === 'guidelines' && (<section className="project-tab-message"><Guidelines /></section>)}
       {projectTab === 'spin-offs' && (

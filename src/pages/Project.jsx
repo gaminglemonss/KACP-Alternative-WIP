@@ -96,6 +96,7 @@ export default function Project() {
   const [error, setError] = useState('');
   const [discussionTab, setDiscussionTab] = useState('tips_thanks');
   const [projectTab, setProjectTab] = useState('documentation');
+  const [documentationSection, setDocumentationSection] = useState();
   const [discussionData, setDiscussionData] = useState({ key: '', comments: [], error: '' });
   const [spinOffData, setSpinOffData] = useState({ key: '', projects: [], error: '' });
   const [commentSort, setCommentSort] = useState('recent');
@@ -350,19 +351,21 @@ export default function Project() {
   }, [currentUserId]);
 
   useEffect(() => {
-    // `voted` / `starred` are derived with currentUserId && projectId, so nothing to reset when signed out.
+    if (!projectId || !project?.is_published) return;
+    let active = true;
+    contentRequest(`/api/v2/projects/${contentId(projectId)}/vote`, { session })
+      .then(data => {
+        if (!active) return;
+        setVotedProjectId(data.viewerVoted ? projectId : null);
+        setProject(current => current?.id === projectId
+          ? { ...current, vote_count: data.count } : current);
+      }).catch(() => {});
+    return () => { active = false; };
+  }, [projectId, session, project?.is_published]);
+
+  useEffect(() => {
     if (!projectId || !currentUserId) return;
     let active = true;
-    if (project.is_published) {
-      contentRequest(`/api/v2/projects/${contentId(projectId)}/vote`, { session })
-        .then(data => {
-          if (!active) return;
-          setVotedProjectId(data.viewerVoted ? projectId : null);
-          setProject(current => current?.id === projectId
-            ? { ...current, vote_count: data.count } : current);
-        }).catch(() => {});
-    }
-
     Promise.all([
       supabase.from('project_favorites').select('project_id')
         .eq('project_id', projectId).eq('user_id', currentUserId).maybeSingle(),
@@ -373,7 +376,7 @@ export default function Project() {
       setStarredSource(old.data ? 'legacy' : fresh.viewerFavorite ? 'v2' : null);
     }).catch(() => {});
     return () => { active = false; };
-  }, [projectId, currentUserId, session, project?.is_published]);
+  }, [projectId, currentUserId, session]);
   useEffect(() => {
     if (!authorId || !currentUserId) return;
     let active = true;
@@ -1107,6 +1110,7 @@ export default function Project() {
       )}
 
       <CodeEditor
+        onDocumentationSectionChange={setDocumentationSection}
         project={project}
         setProject={setProject}
         currentUserId={currentUserId}
@@ -1116,6 +1120,7 @@ export default function Project() {
       />
 
       <ProjectLowerSection
+        documentationSection={documentationSection}
         isNew={false}
         isPublished={project.is_published}
         identity={{ project, currentUserId, session, profile }}
